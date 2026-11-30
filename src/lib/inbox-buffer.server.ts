@@ -1,5 +1,15 @@
 import type { Channel } from "@/lib/desk-store";
 
+/**
+ * Inbound Telnyx events — stored in Postgres, scoped to the team desk.
+ *
+ * This used to be a `Map` on `globalThis`. On a serverless deployment that is
+ * not a buffer at all: the webhook POST and the browser's poll routinely land
+ * on different (or cold) instances, so inbound messages were silently dropped.
+ * The desk row is the shared identity every instance can resolve, so events
+ * are written to and read from the database.
+ */
+
 export type StoredEvent = {
   id: string;
   at: string;
@@ -13,45 +23,83 @@ export type StoredEvent = {
   error?: string;
 };
 
-type Bucket = {
-  events: StoredEvent[];
-  publicKey?: string;
-  number?: string;
-};
-
-type DeskGlobal = { __lineDesk?: Map<string, Bucket> };
-
-function buckets(): Map<string, Bucket> {
-  const root = globalThis as typeof globalThis & DeskGlobal;
-  if (!root.__lineDesk) root.__lineDesk = new Map();
-  return root.__lineDesk;
-}
-
-function bucketFor(token: string): Bucket {
-  const map = buckets();
-  const existing = map.get(token);
-  if (existing) return existing;
-  const created: Bucket = { events: [] };
-  map.set(token, created);
-  return created;
-}
-
 const TOKEN = /^[a-f0-9]{32,80}$/i;
 
-export function registerDesk(input: { token: string; publicKey?: string; number?: string }) {
-  if (!TOKEN.test(input.token)) throw new Error("Invalid desk token");
-  const bucket = bucketFor(input.token);
-  bucket.publicKey = input.publicKey?.trim() || undefined;
-  bucket.number = input.number?.trim() || bucket.number;
-  return { ok: true as const };
+type DeskLineRow = {
+  id: string;
+  telnyx_token: string | null;
+  telnyx_public_key: string | null;
+  telnyx_number: string | null;
+};
+
+/** The desk that owns a webhook token, or null. */
+export async function deskForToken(token: string): Promise<DeskLineRow | null> {
+  if (!TOKEN.test(token)) return null;
+  const { getSql } = await import("@/lib/db");
+  const sql = await getSql();
+  const rows = await sql<DeskLineRow>`
+    select id, telnyx_token, telnyx_public_key, telnyx_number
+    from desk
+    where telnyx_token = ${token}
+    limit 1
+  `;
+  return rows[0] ?? null;
 }
 
-export function pullEvents(token: string, since?: string): StoredEvent[] {
-  if (!TOKEN.test(token)) return [];
-  const bucket = buckets().get(token);
-  if (!bucket) return [];
+/** Recent inbound events for a desk, newest last. */
+export async function deskEvents(deskId: string, since?: string): Promise<StoredEvent[]> {
+  const { getSql } = await import("@/lib/db");
+  const sql = await getSql();
   const from = since ? Date.parse(since) : 0;
-  return bucket.events.filter((event) => !from || Date.parse(event.at) >= from);
+  const rows = await sql<{
+    id: string;
+    at: string;
+    kind: string;
+    channel: string;
+    direction: string;
+    peer: string;
+    text: string;
+    status: string;
+    telnyx_id: string | null;
+    error: string | null;
+  }>`
+    select id,
+      to_char(at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at,
+      kind, channel, direction, peer, text, status, telnyx_id, error
+    from telnyx_event
+    where desk_id = ${deskId}
+      and (extract(epoch from at) * 1000) >= ${from}
+    order by at asc
+    limit 400
+  `;
+  return rows.map((row) => ({
+    id: row.id,
+    at: row.at,
+    kind: row.kind === "status" ? "status" : "message",
+    channel: row.channel === "whatsapp" ? "whatsapp" : "sms",
+    direction: row.direction === "inbound" ? "inbound" : "outbound",
+    peer: row.peer,
+    text: row.text,
+    status: row.status,
+    telnyxId: row.telnyx_id ?? undefined,
+    error: row.error ?? undefined,
+  }));
+}
+
+/** Store one inbound event. Duplicates (same id) are ignored. */
+async function storeEvent(deskId: string, event: StoredEvent): Promise<void> {
+  const { getSql } = await import("@/lib/db");
+  const sql = await getSql();
+  await sql`
+    insert into telnyx_event (
+      id, desk_id, at, kind, channel, direction, peer, text, status, telnyx_id, error
+    ) values (
+      ${event.id}, ${deskId}, ${event.at}, ${event.kind}, ${event.channel},
+      ${event.direction}, ${event.peer}, ${event.text}, ${event.status},
+      ${event.telnyxId ?? null}, ${event.error ?? null}
+    )
+    on conflict (id) do nothing
+  `;
 }
 
 function copyBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -159,6 +207,12 @@ function parseEvent(body: unknown): StoredEvent | null {
   };
 }
 
+/**
+ * Accept one Telnyx webhook delivery.
+ *
+ * The desk is resolved from the URL token, so the signature is checked against
+ * the account public key stored on that desk.
+ */
 export async function acceptWebhook(input: {
   desk: string;
   rawBody: string;
@@ -166,8 +220,10 @@ export async function acceptWebhook(input: {
   timestamp: string | null;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   if (!TOKEN.test(input.desk)) return { ok: false, status: 401, error: "Unknown desk" };
-  const bucket = bucketFor(input.desk);
-  if (bucket.publicKey) {
+  const desk = await deskForToken(input.desk);
+  if (!desk) return { ok: false, status: 401, error: "Unknown desk" };
+  const publicKey = desk.telnyx_public_key?.trim();
+  if (publicKey) {
     if (!input.signature || !input.timestamp) {
       return { ok: false, status: 401, error: "Missing Telnyx signature" };
     }
@@ -175,7 +231,7 @@ export async function acceptWebhook(input: {
       input.rawBody,
       input.signature,
       input.timestamp,
-      bucket.publicKey,
+      publicKey,
     ).catch(() => false);
     if (!valid) return { ok: false, status: 401, error: "Invalid Telnyx signature" };
   }
@@ -187,8 +243,7 @@ export async function acceptWebhook(input: {
   }
   const event = parseEvent(parsed);
   if (event && (event.peer || event.telnyxId)) {
-    bucket.events.push(event);
-    if (bucket.events.length > 400) bucket.events.splice(0, bucket.events.length - 400);
+    await storeEvent(desk.id, event);
   }
   return { ok: true };
 }

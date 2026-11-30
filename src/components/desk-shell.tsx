@@ -3,9 +3,11 @@ import { Mail, MessageCircle, MessageSquareText, Settings2, Smartphone } from "l
 import { useEffect, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { useDesk } from "@/lib/desk-store";
-import { registerDeskFn } from "@/lib/fns";
-import { SignInButtons, UserButton } from "@/lib/auth/gates";
+import { telnyxStatusFn } from "@/lib/fns";
+import { saveDeskLineFn } from "@/lib/support-fns";
+import { brokerEnabled, SignInButtons, UserButton } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
+import { EmailSignInForm } from "@/components/email-sign-in";
 import { formatPhone } from "@/lib/phone";
 
 const NAV = [
@@ -21,20 +23,37 @@ export function DeskShell({ children }: { children: ReactNode }) {
   const hydrated = useDesk((state) => state.hydrated);
   const label = useDesk((state) => state.businessLabel);
   const number = useDesk((state) => state.businessNumber);
-  const connected = useDesk((state) => Boolean(state.apiKey));
-  const token = useDesk((state) => state.deskToken);
+  const localKey = useDesk((state) => Boolean(state.apiKey));
+  const serverKeyReady = useDesk((state) => state.serverKeyReady);
   const publicKey = useDesk((state) => state.publicKey);
+  const setServerKeyReady = useDesk((state) => state.setServerKeyReady);
+
+  // The desk can run on the team's key held on the server, so the connection
+  // badge reflects that too — not only a key pasted into this browser.
+  useEffect(() => {
+    let cancel = false;
+    void telnyxStatusFn()
+      .then((status) => {
+        if (!cancel) setServerKeyReady(status.configured);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancel = true;
+    };
+  }, [setServerKeyReady]);
+
+  const connected = localKey || serverKeyReady;
 
   useEffect(() => {
     void useDesk.persist.rehydrate();
   }, []);
 
+  // Keep the desk's line settings in step with this browser, so every teammate
+  // reads the same public key and sender number.
   useEffect(() => {
-    if (!hydrated || !token) return;
-    void registerDeskFn({
-      data: { token, publicKey, number },
-    }).catch(() => undefined);
-  }, [hydrated, token, publicKey, number]);
+    if (!hydrated) return;
+    void saveDeskLineFn({ data: { publicKey, number } }).catch(() => undefined);
+  }, [hydrated, publicKey, number]);
 
   return (
     <div className="flex h-dvh overflow-hidden bg-bg md:grid md:grid-cols-[15rem_1fr]">
@@ -91,13 +110,21 @@ function DeskAccess({ children }: { children: ReactNode }) {
   if (isPending) return <p className="px-4 py-6 text-sm text-muted">Checking the session…</p>;
   if (!user) {
     return (
-      <div className="grid h-full place-items-center px-4">
+      <div className="grid h-full place-items-center overflow-y-auto px-4 py-8">
         <div className="w-full max-w-sm">
           <h2 className="text-xl font-medium tracking-tight">Sign in to work the desk</h2>
           <p className="mt-2 mb-4 text-sm text-muted">
-            Google or X. Then create the team desk or join it with the code.
+            {brokerEnabled
+              ? "Email and password, or a work account. Then create the team desk or join it with the code."
+              : "Email and password. Then create the team desk or join it with the code."}
           </p>
-          <SignInButtons />
+          <EmailSignInForm />
+          {brokerEnabled ? (
+            <>
+              <p className="mt-6 mb-2 text-xs text-faint">or continue with</p>
+              <SignInButtons />
+            </>
+          ) : null}
         </div>
       </div>
     );

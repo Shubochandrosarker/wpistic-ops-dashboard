@@ -10,6 +10,7 @@ import {
   type AnychatMessage,
 } from "@/lib/anychat.server";
 import { readInbox, sendMail, type MailboxConn } from "@/lib/mail.server";
+import { deskEvents } from "@/lib/inbox-buffer.server";
 
 import type { DeskCard, MailboxCard, MailCard } from "@/lib/support-types";
 
@@ -20,6 +21,9 @@ type DeskRow = {
   role: string;
   anychat_key: string | null;
   anychat_channel: string | null;
+  telnyx_token: string | null;
+  telnyx_public_key: string | null;
+  telnyx_number: string | null;
 };
 
 function card(row: DeskRow): DeskCard {
@@ -30,6 +34,9 @@ function card(row: DeskRow): DeskCard {
     role: row.role,
     anychatConnected: Boolean(row.anychat_key),
     channelId: row.anychat_channel ?? "",
+    telnyxToken: row.telnyx_token ?? "",
+    telnyxPublicKey: row.telnyx_public_key ?? "",
+    telnyxNumber: row.telnyx_number ?? "",
   };
 }
 
@@ -39,10 +46,21 @@ function joinCode(): string {
   return [...bytes].map((byte) => alphabet[byte % alphabet.length]).join("");
 }
 
+/**
+ * The desk's webhook token — the stable identity the Telnyx messaging profile
+ * points at. It lives on the desk (not in a browser) so every teammate and
+ * every serverless instance resolves the same desk.
+ */
+function deskToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function deskFor(userId: string): Promise<DeskRow | null> {
   const sql = await getSql();
   const rows = await sql<DeskRow>`
-    select d.id, d.name, d.join_code, m.role, d.anychat_key, d.anychat_channel
+    select d.id, d.name, d.join_code, m.role, d.anychat_key, d.anychat_channel,
+      d.telnyx_token, d.telnyx_public_key, d.telnyx_number
     from desk_member m
     join desk d on d.id = m.desk_id
     where m.user_id = ${userId}
@@ -71,8 +89,8 @@ export async function createDesk(userId: string, name: string): Promise<DeskCard
   const code = joinCode();
   const title = name.trim() || "WordPressistic";
   await sql`
-    insert into desk (id, name, join_code, created_by)
-    values (${id}, ${title}, ${code}, ${userId})
+    insert into desk (id, name, join_code, created_by, telnyx_token)
+    values (${id}, ${title}, ${code}, ${userId}, ${deskToken()})
   `;
   await sql`
     insert into desk_member (desk_id, user_id, role)
@@ -100,6 +118,40 @@ export async function joinDesk(userId: string, code: string): Promise<DeskCard> 
   const desk = await deskFor(userId);
   if (!desk) throw new Error("Could not join the desk.");
   return card(desk);
+}
+
+/**
+ * Store the line settings on the desk: the account public key used to verify
+ * inbound webhook signatures, and the number the desk sends from. Shared by
+ * every teammate, so the webhook URL and the sender number do not depend on
+ * which browser is open.
+ */
+export async function saveDeskLine(
+  userId: string,
+  input: { publicKey?: string; number?: string },
+): Promise<DeskCard> {
+  const desk = await requireDesk(userId);
+  const sql = await getSql();
+  const publicKey = input.publicKey?.trim();
+  const number = input.number?.trim();
+  await sql`
+    update desk
+    set telnyx_public_key = ${publicKey || desk.telnyx_public_key},
+        telnyx_number = ${number || desk.telnyx_number}
+    where id = ${desk.id}
+  `;
+  const next = await deskFor(userId);
+  if (!next) throw new Error("Desk missing.");
+  return card(next);
+}
+
+/** Inbound line events for the caller's desk. */
+export async function pullLineEvents(
+  userId: string,
+  since?: string,
+): Promise<Awaited<ReturnType<typeof deskEvents>>> {
+  const desk = await requireDesk(userId);
+  return deskEvents(desk.id, since);
 }
 
 export async function saveAnychat(userId: string, apiKey: string, channelId: string): Promise<DeskCard> {

@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { TimeText } from "@/components/time-text";
 import { Button, Notice, Pill } from "@/components/ui";
 import { contactFor, useDesk, type Channel, type DeskMessage } from "@/lib/desk-store";
-import { pullInboxFn, sendSmsFn, sendWhatsappTextFn, windowFn } from "@/lib/fns";
+import { sendSmsFn, sendWhatsappTextFn, windowFn } from "@/lib/fns";
+import { pullLineEventsFn } from "@/lib/support-fns";
 import { SAMPLE_MESSAGES } from "@/lib/sample";
 import { digits, formatPhone, smsSegments, toE164 } from "@/lib/phone";
 
@@ -16,11 +17,11 @@ type Thread = {
 };
 
 export function Inbox() {
-  const connected = useDesk((state) => Boolean(state.apiKey));
+  const localKey = useDesk((state) => Boolean(state.apiKey));
+  const serverKeyReady = useDesk((state) => state.serverKeyReady);
   const apiKey = useDesk((state) => state.apiKey);
   const from = useDesk((state) => state.businessNumber);
   const profileId = useDesk((state) => state.profileId);
-  const token = useDesk((state) => state.deskToken);
   const messages = useDesk((state) => state.messages);
   const contacts = useDesk((state) => state.contacts);
   const quickReplies = useDesk((state) => state.quickReplies);
@@ -30,6 +31,9 @@ export function Inbox() {
   const upsertContact = useDesk((state) => state.upsertContact);
   const setOptOut = useDesk((state) => state.setOptOut);
 
+  // The desk can send with the team key held on the server, so a missing
+  // local key does not mean "not connected".
+  const connected = localKey || serverKeyReady;
   const source = connected ? messages : SAMPLE_MESSAGES;
   const threads = useMemo(() => buildThreads(source, contacts), [source, contacts]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -61,12 +65,12 @@ export function Inbox() {
   const showThread = Boolean(selected || composing);
 
   useEffect(() => {
-    if (!connected || !token) return;
+    if (!connected) return;
     let stop = false;
     let timer = 0;
     const tick = async () => {
       try {
-        const result = await pullInboxFn({ data: { token, since: since.current } });
+        const result = await pullLineEventsFn({ data: { since: since.current } });
         if (result.events.length) {
           mergeEvents(result.events);
           const latest = result.events.reduce(
@@ -85,7 +89,7 @@ export function Inbox() {
       stop = true;
       window.clearTimeout(timer);
     };
-  }, [connected, token, mergeEvents]);
+  }, [connected, mergeEvents]);
 
   useEffect(() => {
     const node = scroller.current;

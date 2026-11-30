@@ -43,7 +43,8 @@ type DeskState = {
   businessNumber: string;
   businessLabel: string;
   profileId: string;
-  deskToken: string;
+  /** True when the deployment holds the team Telnyx key on the server. */
+  serverKeyReady: boolean;
   quickReplies: string[];
   contacts: Contact[];
   messages: DeskMessage[];
@@ -53,7 +54,7 @@ type DeskState = {
   setBusinessNumber: (value: string) => void;
   setBusinessLabel: (value: string) => void;
   setProfileId: (value: string) => void;
-  setDeskToken: (value: string) => void;
+  setServerKeyReady: (value: boolean) => void;
   setQuickReplies: (value: string[]) => void;
   upsertContact: (contact: Contact) => void;
   setOptOut: (phone: string, optedOut: boolean) => void;
@@ -70,16 +71,17 @@ const DEFAULT_REPLIES = [
   "Reply STOP to opt out of texts from this number.",
 ];
 
-function makeToken(): string {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
-  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 function isStop(text: string): boolean {
   return /^(stop|stopall|unsubscribe|cancel|end|quit)$/i.test(text.trim());
 }
 
+/**
+ * Per-browser desk state.
+ *
+ * The webhook identity deliberately does NOT live here — it belongs to the
+ * team desk in the database, so every teammate and every serverless instance
+ * resolves the same desk (see `support.server.ts`).
+ */
 export const useDesk = create<DeskState>()(
   persist(
     (set) => ({
@@ -89,7 +91,7 @@ export const useDesk = create<DeskState>()(
       businessNumber: BUSINESS_NUMBER,
       businessLabel: "WordPressistic",
       profileId: "",
-      deskToken: "",
+      serverKeyReady: false,
       quickReplies: DEFAULT_REPLIES,
       contacts: [],
       messages: [],
@@ -99,7 +101,7 @@ export const useDesk = create<DeskState>()(
       setBusinessNumber: (businessNumber) => set({ businessNumber }),
       setBusinessLabel: (businessLabel) => set({ businessLabel }),
       setProfileId: (profileId) => set({ profileId: profileId.trim() }),
-      setDeskToken: (deskToken) => set({ deskToken }),
+      setServerKeyReady: (serverKeyReady) => set({ serverKeyReady }),
       setQuickReplies: (quickReplies) => set({ quickReplies }),
       upsertContact: (contact) =>
         set((state) => {
@@ -187,21 +189,11 @@ export const useDesk = create<DeskState>()(
         businessNumber: state.businessNumber,
         businessLabel: state.businessLabel,
         profileId: state.profileId,
-        deskToken: state.deskToken,
         quickReplies: state.quickReplies,
         contacts: state.contacts,
         messages: state.messages,
       }),
-      onRehydrateStorage: () => (state, error) => {
-        if (error || !state) {
-          const token = useDesk.getState().deskToken || makeToken();
-          useDesk.setState({ hydrated: true, deskToken: token });
-          return;
-        }
-        if (!state.deskToken) {
-          useDesk.setState({ deskToken: makeToken(), hydrated: true });
-          return;
-        }
+      onRehydrateStorage: () => () => {
         useDesk.setState({ hydrated: true });
       },
     },

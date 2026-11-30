@@ -74,16 +74,29 @@ const env = (key: string): string | undefined => {
 // provisions auth; set it to "false" to force auth off everywhere (dev user).
 const authDisabled = env("VITE_AUTH_ENABLED") === "false";
 
+/**
+ * The shared auth broker is OPTIONAL. A standalone deployment sets
+ * `VITE_GROK_BROKER=0` and carries no `GROK_AUTH_*` credentials, so no broker
+ * OAuth provider is registered and email/password is the only sign-in.
+ *
+ * Without this check the server fell back to the shared PREVIEW client and
+ * issuer, which only accept `*.grok-sandbox.com` callbacks — so a deployed
+ * app advertised Google/X sign-in that could never complete.
+ */
+const brokerDisabled = env("VITE_GROK_BROKER") === "0";
+
 // Broker federation creds: the deployer injects a per-app client when deployed;
 // otherwise fall back to the shared live-preview client, which the broker accepts
 // for any `*.grok-sandbox.com` callback (see `./preview`).
-const grokIssuer = env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT;
-const grokClientId = env("GROK_AUTH_CLIENT_ID") ?? PREVIEW_CLIENT_ID;
-const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET") ?? PREVIEW_CLIENT_SECRET;
+const grokIssuer = brokerDisabled ? undefined : (env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT);
+const grokClientId = brokerDisabled ? undefined : (env("GROK_AUTH_CLIENT_ID") ?? PREVIEW_CLIENT_ID);
+const grokClientSecret = brokerDisabled
+  ? undefined
+  : (env("GROK_AUTH_CLIENT_SECRET") ?? PREVIEW_CLIENT_SECRET);
 
 /** True when federated sign-in is active (real auth is enforced). */
 export const authConfigured =
-  !authDisabled && Boolean(grokClientId && grokClientSecret);
+  !authDisabled && !brokerDisabled && Boolean(grokClientId && grokClientSecret);
 
 // This app's own Better Auth origin. When deployed the deployer injects the
 // public URL. In the sandbox live preview there's no fixed URL (each preview gets
@@ -131,7 +144,7 @@ const databaseUrl = env("DATABASE_URL");
 // Discovery would cost an extra network hop to the broker before the popup can
 // even redirect to Google/X — the live-preview popup felt stuck on the app for
 // that whole round-trip. These paths match the broker's discovery document.
-const issuerBase = grokIssuer.replace(/\/+$/, "");
+const issuerBase = (grokIssuer ?? GROK_ISSUER_DEFAULT).replace(/\/+$/, "");
 const grokAuthorizationUrl = `${issuerBase}/api/auth/oauth2/authorize`;
 const grokTokenUrl = `${issuerBase}/api/auth/oauth2/token`;
 const grokUserInfoUrl = `${issuerBase}/api/auth/oauth2/userinfo`;

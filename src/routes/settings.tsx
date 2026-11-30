@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { DeskShell } from "@/components/desk-shell";
 import { Button, Field, Notice, Panel, TextArea, TextInput } from "@/components/ui";
 import { useDesk } from "@/lib/desk-store";
-import { loadSnapshotFn, writeWebhookFn } from "@/lib/fns";
+import { loadSnapshotFn, telnyxStatusFn, writeWebhookFn } from "@/lib/fns";
+import { deskStateFn, saveDeskLineFn } from "@/lib/support-fns";
 import { formatPhone, toE164 } from "@/lib/phone";
 
 export const Route = createFileRoute("/settings")({
@@ -25,7 +26,6 @@ function Settings() {
   const businessNumber = useDesk((state) => state.businessNumber);
   const businessLabel = useDesk((state) => state.businessLabel);
   const profileId = useDesk((state) => state.profileId);
-  const deskToken = useDesk((state) => state.deskToken);
   const quickReplies = useDesk((state) => state.quickReplies);
   const setApiKey = useDesk((state) => state.setApiKey);
   const setPublicKey = useDesk((state) => state.setPublicKey);
@@ -47,6 +47,34 @@ function Settings() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // The team key lives on the server, so the desk works without a personal key.
+  const [serverKey, setServerKey] = useState(false);
+  // The desk's webhook token — one stable URL for the whole team.
+  const [deskToken, setDeskToken] = useState("");
+  const [hasDesk, setHasDesk] = useState(false);
+
+  useEffect(() => {
+    let cancel = false;
+    void telnyxStatusFn()
+      .then((result) => {
+        if (cancel) return;
+        setServerKey(result.configured);
+        if (result.publicKey) setPublicDraft((current) => current || result.publicKey);
+        if (result.number) setNumberDraft((current) => current || result.number);
+      })
+      .catch(() => undefined);
+    void deskStateFn()
+      .then((desk) => {
+        if (cancel || !desk) return;
+        setHasDesk(true);
+        setDeskToken(desk.telnyxToken);
+        if (desk.telnyxPublicKey) setPublicDraft((current) => current || desk.telnyxPublicKey);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancel = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -83,7 +111,10 @@ function Settings() {
         .filter(Boolean)
         .slice(0, 8),
     );
-    setStatus("Saved on this device. The API key is not stored on the server.");
+    // Share the line settings with the team so the webhook URL and the sender
+    // number are the same for everyone.
+    void saveDeskLineFn({ data: { publicKey: publicDraft, number } }).catch(() => undefined);
+    setStatus("Saved on this device.");
   }
 
   async function testConnection() {
@@ -91,7 +122,7 @@ function Settings() {
     const number = toE164(numberDraft);
     const key = keyDraft.trim();
     if (!number) return;
-    if (key.length < 12) {
+    if (key.length < 12 && !serverKey) {
       setError("Enter the Telnyx API key first.");
       return;
     }
@@ -155,8 +186,10 @@ function Settings() {
       <div>
         <h1 className="text-2xl font-medium tracking-tight">Settings</h1>
         <p className="mt-1 max-w-xl text-sm text-muted">
-          Keys stay in this browser. Each send and lookup passes the key to Telnyx and does not keep
-          it on the server. Hosting mail and AnyChat live on the shared team desk instead.
+          {serverKey
+            ? "The team Telnyx key is configured on the server, so the desk works on every device. Add a key below only to override it on this one."
+            : "Keys stay in this browser. Each send and lookup passes the key to Telnyx and does not keep it on the server."}{" "}
+          Hosting mail and AnyChat live on the shared team desk instead.
         </p>
         <p className="mt-3 text-sm text-muted">
           <Link to="/number" className="text-fg underline">Line</Link>
@@ -171,9 +204,15 @@ function Settings() {
 
       <Panel title="Telnyx API key">
         <div className="grid gap-4">
+          {serverKey ? (
+            <Notice>
+              The team key is configured on the server and is used by default. Leave the field below
+              blank to use it.
+            </Notice>
+          ) : null}
           <Field
             label="API key"
-            hint="Portal → Developer Center → API Keys. Use a key that can send messages and read numbers."
+            hint="Portal → Developer Center → API Keys. Use a key that can send messages and read numbers. Leave blank to use the team key on the server."
           >
             <div className="flex gap-2">
               <TextInput
@@ -236,18 +275,33 @@ function Settings() {
       <Panel title="Inbound webhook">
         <p className="text-sm leading-6 text-muted">
           Telnyx does not offer a history feed that includes message text. Point the messaging
-          profile webhook here so SMS and WhatsApp replies land in the inbox. Delivery is reliable
-          after you publish this desk; the preview address is only reachable while this session is
-          open.
+          profile webhook here so SMS and WhatsApp replies land in the inbox. This URL belongs to
+          the team desk, so every teammate reads the same messages.
         </p>
+        {!hasDesk ? (
+          <div className="mt-3">
+            <Notice>
+              Create or join the team desk first — the webhook URL is tied to it. Open{" "}
+              <Link to="/" className="text-fg underline">
+                Inbox
+              </Link>{" "}
+              to set it up.
+            </Notice>
+          </div>
+        ) : null}
         <p className="mt-3 break-all rounded-md border border-line bg-bg px-3 py-3 font-mono text-xs leading-5">
           {webhook || "Opening…"}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button type="button" variant="ghost" onClick={() => void copyWebhook()}>
+          <Button type="button" variant="ghost" onClick={() => void copyWebhook()} disabled={!webhook}>
             Copy URL
           </Button>
-          <Button type="button" variant="ghost" onClick={() => void applyWebhook()} disabled={busy}>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => void applyWebhook()}
+            disabled={busy || !webhook}
+          >
             Write to profile
           </Button>
         </div>
@@ -299,7 +353,11 @@ function Settings() {
             setKeyDraft("");
             setPublicDraft("");
             setProfileDraft("");
-            setStatus("API key removed from this browser.");
+            setStatus(
+              serverKey
+                ? "Personal key removed from this browser. The team key on the server is still used."
+                : "API key removed from this browser.",
+            );
           }}
         >
           Remove keys

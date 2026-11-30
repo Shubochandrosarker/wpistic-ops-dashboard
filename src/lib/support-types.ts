@@ -5,6 +5,12 @@ export type DeskCard = {
   role: string;
   anychatConnected: boolean;
   channelId: string;
+  /** Stable token the Telnyx messaging profile webhook points at. */
+  telnyxToken: string;
+  /** Account public key used to verify inbound webhook signatures. */
+  telnyxPublicKey: string;
+  /** The number the desk sends from. */
+  telnyxNumber: string;
 };
 
 export type MailboxCard = {

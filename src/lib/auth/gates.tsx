@@ -9,6 +9,18 @@ const subscribeToNothing = () => () => {};
 const noGateSessionOnServer = () => false;
 
 /**
+ * True when the shared Grok auth broker is available to this app.
+ *
+ * A standalone deployment sets `VITE_GROK_BROKER=0` and has no `GROK_AUTH_*`
+ * credentials, so the broker's OAuth providers are NOT registered on the
+ * server. Rendering broker buttons in that state sent visitors to a provider
+ * that could not complete — the sign-in gate showed "Continue with Google" and
+ * the visitor could never get in. The server applies the same rule (see
+ * `server.ts`), so the UI and the server always agree.
+ */
+export const brokerEnabled = import.meta.env.VITE_GROK_BROKER !== "0";
+
+/**
  * Auth state components — plain wrappers around `useCurrentUserState()`.
  *
  * With auth on, visitors are signed out until they authenticate — in the sandbox
@@ -64,6 +76,9 @@ export function SignInGate({
 }
 
 export function SignInButtons() {
+  // No broker on this deployment — the broker providers are not registered
+  // server-side, so offering them would be a dead end.
+  if (!brokerEnabled) return null;
   return (
     <div className="flex w-full max-w-sm flex-col gap-2">
       {GROK_PROVIDERS.map((p) => (

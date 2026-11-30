@@ -22,12 +22,16 @@ function NumberPage() {
 
 function NumberView() {
   const apiKey = useDesk((state) => state.apiKey);
+  const serverKeyReady = useDesk((state) => state.serverKeyReady);
   const businessNumber = useDesk((state) => state.businessNumber);
   const publicKey = useDesk((state) => state.publicKey);
   const setProfileId = useDesk((state) => state.setProfileId);
   const [snapshot, setSnapshot] = useState<DeskSnapshot | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // The team key held on the server is enough to read the line.
+  const connected = Boolean(apiKey) || serverKeyReady;
 
   async function load() {
     setLoading(true);
@@ -65,7 +69,7 @@ function NumberView() {
         <h1 className="text-2xl font-medium tracking-tight">Line</h1>
         <p className="mt-1 font-mono text-sm text-muted">{formatPhone(businessNumber)}</p>
       </div>
-      {!apiKey ? (
+      {!connected ? (
         <Notice>
           Add the API key in{" "}
           <Link to="/settings" className="text-fg underline">

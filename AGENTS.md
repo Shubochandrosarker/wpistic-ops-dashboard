@@ -350,3 +350,14 @@ auth/db: OFF by default — sign-in, @/lib/db or migrations ONLY on an accounts 
 never:   build an app for a greeting/number/question; invent imagine_* calls;
          ask the user to run commands; delete or abandon /workspace/startup.sh
 ```
+
+
+<!-- galaxy-audit:start -->
+## Required project session procedure
+
+1. Read the [current status](Memory/current-status.md), [architecture](Memory/architecture.md), [operations](Memory/operations.md), most recent relevant work log and any component instructions.
+2. Start a dated record with the [session template](Memory/Templates/SESSION-START.md) for each task. Use the [season template](Memory/Templates/SEASON-UPDATE.md) when starting or closing a phase.
+3. Capture the local branch, SHA and worktree; current GitHub refs, PR and CI; actual VPS/app revision and health; and current site or component version on business hosting where relevant. Record access gaps and observed drift.
+4. After any change, record what actually happened, update root and memory status, and link evidence in the dated work log. Apply the [release reconciliation template](Memory/Templates/RELEASE-RECONCILIATION.md) promptly after GitHub, deployment, rollback or website changes.
+5. Verify the affected entry point. Follow applicable release authorization and archive rules. Keep secrets, private access details and customer data out of work logs.
+<!-- galaxy-audit:end -->

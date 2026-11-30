@@ -131,3 +131,25 @@ export const replyMailFn = createServerFn({ method: "POST" })
     await replyMail(context.userId, data);
     return { ok: true as const };
   });
+
+/**
+ * Store the line settings on the desk — the account public key used to verify
+ * inbound webhook signatures, and the number the desk sends from. Shared by the
+ * whole team, so the webhook URL and sender do not depend on one browser.
+ */
+export const saveDeskLineFn = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((data: { publicKey?: string; number?: string }) => data)
+  .handler(async ({ context, data }) => {
+    const { saveDeskLine } = await import("@/lib/support.server");
+    return saveDeskLine(context.userId, data);
+  });
+
+/** Inbound line events for the caller's desk, newest last. */
+export const pullLineEventsFn = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((data: { since?: string }) => data)
+  .handler(async ({ context, data }) => {
+    const { pullLineEvents } = await import("@/lib/support.server");
+    return { events: await pullLineEvents(context.userId, data.since) };
+  });
