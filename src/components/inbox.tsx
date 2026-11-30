@@ -5,6 +5,7 @@ import { Button, Notice, Pill } from "@/components/ui";
 import { contactFor, useDesk, type Channel, type DeskMessage } from "@/lib/desk-store";
 import { sendSmsFn, sendWhatsappTextFn, windowFn } from "@/lib/fns";
 import { pullLineEventsFn } from "@/lib/support-fns";
+import { useTelnyxLine } from "@/lib/telnyx-line-context";
 import { SAMPLE_MESSAGES } from "@/lib/sample";
 import { digits, formatPhone, smsSegments, toE164 } from "@/lib/phone";
 
@@ -18,7 +19,6 @@ type Thread = {
 
 export function Inbox() {
   const localKey = useDesk((state) => Boolean(state.apiKey));
-  const serverKeyReady = useDesk((state) => state.serverKeyReady);
   const apiKey = useDesk((state) => state.apiKey);
   const from = useDesk((state) => state.businessNumber);
   const profileId = useDesk((state) => state.profileId);
@@ -33,7 +33,8 @@ export function Inbox() {
 
   // The desk can send with the team key held on the server, so a missing
   // local key does not mean "not connected".
-  const connected = localKey || serverKeyReady;
+  const telnyx = useTelnyxLine();
+  const connected = localKey || Boolean(telnyx?.configured);
   const source = connected ? messages : SAMPLE_MESSAGES;
   const threads = useMemo(() => buildThreads(source, contacts), [source, contacts]);
   const [selectedId, setSelectedId] = useState<string | null>(null);

@@ -2,20 +2,36 @@ import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-r
 import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { shareHostFn } from "@/lib/share-host";
+import { telnyxStatusFn } from "@/lib/fns";
+import { TelnyxLineProvider } from "@/lib/telnyx-line-provider";
+import type { TelnyxLineState } from "@/lib/telnyx-line-context";
 import appCss from "../styles.css?url";
 
 const APP_NAME = "Line Desk";
 
 export const Route = createRootRoute({
   loader: async () => {
-    try {
-      return await shareHostFn();
-    } catch {
-      return "";
-    }
+    // The Telnyx line state is resolved here so the FIRST PAINT is correct.
+    // Reading it in a component effect instead meant the server-rendered HTML
+    // claimed "API key needed" for a moment before the browser corrected it.
+    const [host, telnyx] = await Promise.all([
+      shareHostFn().catch(() => ""),
+      telnyxStatusFn().catch(() => null),
+    ]);
+    return {
+      host: typeof host === "string" ? host : "",
+      telnyx: telnyx
+        ? {
+            configured: telnyx.configured,
+            usingServerKey: telnyx.usingServerKey,
+            publicKey: telnyx.publicKey,
+            number: telnyx.number,
+          }
+        : null,
+    };
   },
   head: ({ loaderData }) => {
-    const host = typeof loaderData === "string" ? loaderData : "";
+    const host = loaderData?.host ?? "";
     const xBanner = host ? `https://${host}/x-banner.jpg` : "";
     return {
       meta: [
@@ -27,7 +43,7 @@ export const Route = createRootRoute({
           content: "WhatsApp and SMS desk for the WordPressistic US business line.",
         },
         { name: "theme-color", content: "#0c1110" },
-        ...(xBanner ? [{ property: "x:game:image", content: xBanner }] : []),
+        ...(xBanner ? [{ property: "og:image", content: xBanner }] : []),
       ],
       links: [
         { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
@@ -37,7 +53,12 @@ export const Route = createRootRoute({
       ],
     };
   },
-  component: () => (
+  component: RootDocument,
+});
+
+function RootDocument() {
+  const data = Route.useLoaderData();
+  return (
     <html lang="en" suppressHydrationWarning>
       <head>
         <HeadContent />
@@ -45,10 +66,12 @@ export const Route = createRootRoute({
       <body>
         <PreviewHostBridge />
         <AuthProvider>
-          <Outlet />
+          <TelnyxLineProvider value={(data?.telnyx ?? null) as TelnyxLineState | null}>
+            <Outlet />
+          </TelnyxLineProvider>
         </AuthProvider>
         <Scripts />
       </body>
     </html>
-  ),
-});
+  );
+}

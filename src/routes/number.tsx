@@ -4,6 +4,7 @@ import { DeskShell } from "@/components/desk-shell";
 import { Button, Notice, Panel, Pill } from "@/components/ui";
 import { useDesk } from "@/lib/desk-store";
 import { loadSnapshotFn } from "@/lib/fns";
+import { useTelnyxLine } from "@/lib/telnyx-line-context";
 import type { DeskSnapshot } from "@/lib/telnyx.server";
 import { formatPhone, samePhone } from "@/lib/phone";
 
@@ -22,7 +23,6 @@ function NumberPage() {
 
 function NumberView() {
   const apiKey = useDesk((state) => state.apiKey);
-  const serverKeyReady = useDesk((state) => state.serverKeyReady);
   const businessNumber = useDesk((state) => state.businessNumber);
   const publicKey = useDesk((state) => state.publicKey);
   const setProfileId = useDesk((state) => state.setProfileId);
@@ -31,7 +31,8 @@ function NumberView() {
   const [loading, setLoading] = useState(false);
 
   // The team key held on the server is enough to read the line.
-  const connected = Boolean(apiKey) || serverKeyReady;
+  const telnyx = useTelnyxLine();
+  const connected = Boolean(apiKey) || Boolean(telnyx?.configured);
 
   async function load() {
     setLoading(true);

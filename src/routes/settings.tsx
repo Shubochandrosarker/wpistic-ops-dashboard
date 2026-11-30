@@ -3,8 +3,9 @@ import { useEffect, useState } from "react";
 import { DeskShell } from "@/components/desk-shell";
 import { Button, Field, Notice, Panel, TextArea, TextInput } from "@/components/ui";
 import { useDesk } from "@/lib/desk-store";
-import { loadSnapshotFn, telnyxStatusFn, writeWebhookFn } from "@/lib/fns";
+import { loadSnapshotFn, writeWebhookFn } from "@/lib/fns";
 import { deskStateFn, saveDeskLineFn } from "@/lib/support-fns";
+import { useTelnyxLine } from "@/lib/telnyx-line-context";
 import { formatPhone, toE164 } from "@/lib/phone";
 
 export const Route = createFileRoute("/settings")({
@@ -48,27 +49,26 @@ function Settings() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   // The team key lives on the server, so the desk works without a personal key.
-  const [serverKey, setServerKey] = useState(false);
+  const telnyx = useTelnyxLine();
+  const serverKey = Boolean(telnyx?.configured);
   // The desk's webhook token — one stable URL for the whole team.
   const [deskToken, setDeskToken] = useState("");
   const [hasDesk, setHasDesk] = useState(false);
 
   useEffect(() => {
+    if (telnyx?.publicKey) setPublicDraft((current) => current || telnyx.publicKey);
+    if (telnyx?.number) setNumberDraft((current) => current || telnyx.number);
+  }, [telnyx?.publicKey, telnyx?.number]);
+
+  useEffect(() => {
     let cancel = false;
-    void telnyxStatusFn()
-      .then((result) => {
-        if (cancel) return;
-        setServerKey(result.configured);
-        if (result.publicKey) setPublicDraft((current) => current || result.publicKey);
-        if (result.number) setNumberDraft((current) => current || result.number);
-      })
-      .catch(() => undefined);
     void deskStateFn()
       .then((desk) => {
         if (cancel || !desk) return;
         setHasDesk(true);
         setDeskToken(desk.telnyxToken);
         if (desk.telnyxPublicKey) setPublicDraft((current) => current || desk.telnyxPublicKey);
+        if (desk.telnyxNumber) setNumberDraft((current) => current || desk.telnyxNumber);
       })
       .catch(() => undefined);
     return () => {

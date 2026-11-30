@@ -3,11 +3,11 @@ import { Mail, MessageCircle, MessageSquareText, Settings2, Smartphone } from "l
 import { useEffect, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { useDesk } from "@/lib/desk-store";
-import { telnyxStatusFn } from "@/lib/fns";
 import { saveDeskLineFn } from "@/lib/support-fns";
 import { brokerEnabled, SignInButtons, UserButton } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { EmailSignInForm } from "@/components/email-sign-in";
+import { useTelnyxLine } from "@/lib/telnyx-line-context";
 import { formatPhone } from "@/lib/phone";
 
 const NAV = [
@@ -24,25 +24,13 @@ export function DeskShell({ children }: { children: ReactNode }) {
   const label = useDesk((state) => state.businessLabel);
   const number = useDesk((state) => state.businessNumber);
   const localKey = useDesk((state) => Boolean(state.apiKey));
-  const serverKeyReady = useDesk((state) => state.serverKeyReady);
   const publicKey = useDesk((state) => state.publicKey);
-  const setServerKeyReady = useDesk((state) => state.setServerKeyReady);
 
   // The desk can run on the team's key held on the server, so the connection
-  // badge reflects that too — not only a key pasted into this browser.
-  useEffect(() => {
-    let cancel = false;
-    void telnyxStatusFn()
-      .then((status) => {
-        if (!cancel) setServerKeyReady(status.configured);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancel = true;
-    };
-  }, [setServerKeyReady]);
-
-  const connected = localKey || serverKeyReady;
+  // badge reflects that too — not only a key pasted into this browser. The
+  // state is resolved on the server, so the first paint is already correct.
+  const telnyx = useTelnyxLine();
+  const connected = localKey || Boolean(telnyx?.configured);
 
   useEffect(() => {
     void useDesk.persist.rehydrate();

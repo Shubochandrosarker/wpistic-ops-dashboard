@@ -43,8 +43,6 @@ type DeskState = {
   businessNumber: string;
   businessLabel: string;
   profileId: string;
-  /** True when the deployment holds the team Telnyx key on the server. */
-  serverKeyReady: boolean;
   quickReplies: string[];
   contacts: Contact[];
   messages: DeskMessage[];
@@ -54,7 +52,6 @@ type DeskState = {
   setBusinessNumber: (value: string) => void;
   setBusinessLabel: (value: string) => void;
   setProfileId: (value: string) => void;
-  setServerKeyReady: (value: boolean) => void;
   setQuickReplies: (value: string[]) => void;
   upsertContact: (contact: Contact) => void;
   setOptOut: (phone: string, optedOut: boolean) => void;
@@ -91,7 +88,6 @@ export const useDesk = create<DeskState>()(
       businessNumber: BUSINESS_NUMBER,
       businessLabel: "WordPressistic",
       profileId: "",
-      serverKeyReady: false,
       quickReplies: DEFAULT_REPLIES,
       contacts: [],
       messages: [],
@@ -101,7 +97,6 @@ export const useDesk = create<DeskState>()(
       setBusinessNumber: (businessNumber) => set({ businessNumber }),
       setBusinessLabel: (businessLabel) => set({ businessLabel }),
       setProfileId: (profileId) => set({ profileId: profileId.trim() }),
-      setServerKeyReady: (serverKeyReady) => set({ serverKeyReady }),
       setQuickReplies: (quickReplies) => set({ quickReplies }),
       upsertContact: (contact) =>
         set((state) => {
