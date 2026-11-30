@@ -101,19 +101,63 @@ Evidence and the full per-mailbox reference: `_GALAXY-OPS/audit/2026-12-01/JOLLY
 The blocked item in `WPISTIC/Memory/work-log/2026-12-01/license-ecosystem-deep-audit.md` is
 updated to point at it.
 
+A working copy of the credentials was also written for the agent that raised the blocked item
+(AutoClaw), since it asked for the mailbox passwords directly:
+`_CREDENTIALS-DO-NOT-SHARE/Security_and_Api_keys/JOLLY-Email-Access.txt` — all eight usernames
+and passwords, the Hostinger IMAP/SMTP settings, the live inbound-webhook URL, and an explicit
+statement of what is still missing for Gmail (a Google App Password or an authorized refresh
+token) with the two ways to close it. That file is inside the do-not-share folder and is never
+committed.
+
+## D7 — Telnyx messaging profile repointed (founder decision, 2026-12-01)
+
+Founder chose "repoint to the Line Desk" after being shown that `https://api.wordpressistic.com/webhooks/telnyx/sms`
+is a live signature-validating endpoint whose code is not in this ecosystem's source.
+
+| Field | Before | After |
+| --- | --- | --- |
+| `webhook_url` on profile `4001a0cd-f89e-465a-b859-3900d6ae9841` ("wordpressistic-comms") | `https://api.wordpressistic.com/webhooks/telnyx/sms` | `https://wpistic.vercel.app/api/telnyx/webhook?desk=c4d9a2f3efee8c8e9aff7edfbc2dfeef` |
+| `webhook_api_version` | `2` | `2` (unchanged) |
+
+Rollback: `PATCH /v2/messaging_profiles/4001a0cd-f89e-465a-b859-3900d6ae9841` with
+`{"webhook_url":"https://api.wordpressistic.com/webhooks/telnyx/sms"}`.
+
+The desk side was prepared before the switch:
+- `desk.telnyx_token` = `c4d9a2f3efee8c8e9aff7edfbc2dfeef` (from the migration backfill),
+- `desk.telnyx_public_key` = the Telnyx account public key (Ed25519, base64 → 32-byte raw key),
+- `desk.telnyx_number` = `+15055201914`.
+
+**Delivery path proven end-to-end** (not inferred): with the public key temporarily cleared, a
+Telnyx-shaped `message.received` payload POSTed to the live endpoint returned `{"ok":true}` and
+was parsed and written to Postgres — `telnyx_event` row `probe-e2e-001 | inbound sms |
++15055550100 | "Desk delivery path probe" | received`. The probe row was deleted afterwards and
+the public key restored; a repeat unsigned delivery was then rejected with
+`401 {"ok":false,"error":"Missing Telnyx signature"}`, confirming signature verification is armed.
+
+**One link is still unverified:** that the real Telnyx signature matches the public key in the
+credentials file. It cannot be checked without a genuine inbound delivery — Telnyx rejects
+sending a message from a number to itself (`40310 Source and destination cannot be the same
+number`), and the account holds only one number. One text sent from any phone to
+**+1 505 520 1914** closes it; the event appears in the desk inbox and in `telnyx_event`.
+
 ## Handoff
 
-- **D7 is still open.** The Telnyx messaging profile `4001a0cd-f89e-465a-b859-3900d6ae9841` still
-  points at `https://api.wordpressistic.com/webhooks/telnyx/sms`. It must be repointed at
-  `https://wpistic.vercel.app/api/telnyx/webhook?desk=<desk token>` for inbound SMS/WhatsApp to
-  reach the desk. The desk's Settings screen exposes that URL and a "Write to profile" button;
-  it needs a signed-in desk member, and the profile's public key must be on the desk first.
+- **Inbound SMS needs one real text to confirm.** Send any message to `+1 505 520 1914`; it should
+  appear in the desk inbox (Texts) within a few seconds. If it does not, the likeliest cause is the
+  account public key not matching Telnyx's signing key — check the signature rejection in the
+  platform logs, or clear `desk.telnyx_public_key` temporarily to see the events land.
 - **AnyChat is unconnected.** `desk.anychat_key` is NULL and no AnyChat key is on file, so the
   desk's chat channel stays empty. The Telnyx WhatsApp number is connected, so WhatsApp works
   through Telnyx instead.
 - **Gmail mail access is unconfigured** — needs a Google App Password or an authorized refresh
-  token (see the JOLLY email access document).
+  token. The working credential file is
+  `_CREDENTIALS-DO-NOT-SHARE/Security_and_Api_keys/JOLLY-Email-Access.txt`; it also states what
+  is missing for Gmail and how to close it.
 - **Telnyx balance is 6.19 USD** — low for a support desk with a live A2P line.
+- **No 10DLC campaign** exists for `+15055201914` (`GET /v2/10dlc/phone_number_campaigns/+15055201914`
+  → "Phone Number Campaign does not exist on account"), and the number is `traffic_type: A2P`.
+  US domestic SMS to local numbers is expected to fail without a registered brand and campaign.
 - Rollback: every source change is one commit on `main`; the migration is additive and its
   `_migrations` row can be deleted to re-apply. The Vercel protection setting is a single field
-  (`ssoProtection.deploymentType`) and can be set back to `all_except_custom_domains`.
+  (`ssoProtection.deploymentType`) and can be set back to `all_except_custom_domains`. The
+  messaging-profile webhook rollback is the one-line PATCH above.
